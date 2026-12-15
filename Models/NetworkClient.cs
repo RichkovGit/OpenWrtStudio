@@ -39,6 +39,7 @@ public partial class NetworkClient : ObservableObject
     [NotifyPropertyChangedFor(nameof(DeviceIcon))]
     private bool _isOnline = true;
 
+    [ObservableProperty] private bool _isNewDevice;
     [ObservableProperty] private bool _isBlocked = false;
     [ObservableProperty] private bool _isStaticLease = false;
     [ObservableProperty] private string _vendor = string.Empty;

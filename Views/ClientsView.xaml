@@ -29,7 +29,7 @@
                     <TextBlock Text="Управление клиентами сети" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Text="Активные беспроводные и проводные устройства, уровень сигнала, фиксация статических IP и блокировка доступа." 
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="38,4,0,0" FontSize="13" />
+                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="38,4,0,0" FontSize="13" />
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -103,18 +103,34 @@
 
         <!-- 2: Search and Category Filter Toolbar -->
         <Border Grid.Row="2" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,0,14">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="260" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Search Input -->
-                <ui:TextBox Grid.Column="0" Icon="{ui:SymbolIcon Search24}" PlaceholderText="Поиск по имени, IP, MAC..." 
-                            Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
-
-                <!-- Filter Pills -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <ui:TextBox DockPanel.Dock="Left" Width="225" Icon="{ui:SymbolIcon Search24}"
+                                PlaceholderText="Имя, IP или MAC" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+                    <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <ui:Button Content="Запомнить устройства" Command="{Binding StartHistoryCommand}"
+                                   Visibility="{Binding HistoryEnabled, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
+                                   IsEnabled="{Binding CanStartHistory}"
+                                   ToolTip="Сохранить текущие устройства в сети как знакомые. История будет обновляться при опросе роутера и храниться на этом компьютере." />
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding HistoryEnabled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <TextBlock Text="{Binding NewCount, StringFormat='Новых устройств: {0}'}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" Margin="12,0"/>
+                            <ToggleButton Content="История" IsChecked="{Binding ShowHistory}" Padding="12,5"
+                                          ToolTip="Открыть историю устройств этого профиля" />
+                        </StackPanel>
+                        <ui:Button Content="Сбросить историю" Command="{Binding ClearHistoryCommand}"
+                                   Visibility="{Binding HistoryReadFailed, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    </WrapPanel>
+                </DockPanel>
+                <TextBlock Text="{Binding HistoryError}" TextWrapping="Wrap" Margin="0,0,0,6"
+                           Visibility="{Binding HistoryError, Converter={StaticResource StringNotEmptyToVisibilityConverter}}"/>
+                <DockPanel Visibility="{Binding ShowHistory, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ui:Button DockPanel.Dock="Right" Content="Удалить историю" Command="{Binding ClearHistoryCommand}" Margin="12,0,0,0" />
+                    <CheckBox DockPanel.Dock="Left" Content="Только новые" IsChecked="{Binding OnlyNew}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBlock Text="По данным опросов. Случайный MAC может выглядеть как новое устройство." TextWrapping="Wrap"
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+                <WrapPanel Visibility="{Binding ShowHistory, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
                     <ui:Button Content="Все" Appearance="{Binding SelectedFilter, Converter={StaticResource EqualStringToAppearanceConverter}, ConverterParameter='Все'}" 
                                Command="{Binding SetFilterCommand}" CommandParameter="Все" Margin="0,0,6,0" />
                     <ui:Button Content="🟢 В сети" Appearance="{Binding SelectedFilter, Converter={StaticResource EqualStringToAppearanceConverter}, ConverterParameter='В сети'}" 
@@ -129,12 +145,13 @@
                                Command="{Binding SetFilterCommand}" CommandParameter="Офлайн" Margin="0,0,6,0" />
                     <ui:Button Content="🚫 Блок" Appearance="{Binding SelectedFilter, Converter={StaticResource EqualStringToAppearanceConverter}, ConverterParameter='Заблокировано'}" 
                                Command="{Binding SetFilterCommand}" CommandParameter="Заблокировано" />
-                </StackPanel>
-            </Grid>
+                </WrapPanel>
+            </StackPanel>
         </Border>
 
         <!-- 3: Client Cards List -->
-        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding ShowHistory, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
             <ItemsControl ItemsSource="{Binding FilteredClients}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type models:NetworkClient}">
@@ -167,6 +184,9 @@
                                             <TextBlock Text="{Binding Band}" FontSize="10" FontWeight="Bold" Foreground="Black" />
                                         </Border>
                                     </StackPanel>
+                                    <TextBlock Text="НОВОЕ УСТРОЙСТВО" FontSize="10" FontWeight="Bold"
+                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                               Visibility="{Binding IsNewDevice, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                     <TextBlock Text="{Binding MacAddress}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="11" FontFamily="Consolas" Margin="0,3,0,0" />
                                 </StackPanel>
 
@@ -223,6 +243,58 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+        </ScrollViewer>
+
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding ShowHistory, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <StackPanel>
+                <ItemsControl ItemsSource="{Binding VisibleHistory}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.3*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="НОВОЕ" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                   Visibility="{Binding IsNew, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                        <TextBlock Text="{Binding Mac}" FontFamily="Consolas" FontSize="12" Margin="0,3" />
+                                        <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                            <Run Text="{Binding Ip, Mode=OneWay}"/><Run Text="  ·  "/><Run Text="{Binding Band, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding FirstSeenText, StringFormat='Впервые замечено   {0}'}" TextWrapping="Wrap" FontSize="12" />
+                                        <TextBlock Text="{Binding LastSeenText, StringFormat='Последний раз   {0}'}" TextWrapping="Wrap" FontSize="12" Margin="0,5,0,0" />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="2" Content="{Binding ReviewAction}" VerticalAlignment="Center"
+                                               ToolTip="Изменить отметку только в истории этого профиля"
+                                               Command="{Binding DataContext.ToggleReviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                               CommandParameter="{Binding}"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="Нет устройств по выбранным условиям" HorizontalAlignment="Center" Margin="0,28">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding VisibleHistory.Length}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
         </ScrollViewer>
 
         <!-- 4: Bottom Status Bar -->
