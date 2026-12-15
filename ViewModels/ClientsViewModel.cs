@@ -63,11 +63,17 @@ public partial class ClientsViewModel : ObservableObject
         _store = store;
         _clientManager = clientManager;
         _ssh = ssh;
+        // Bind resets to the owning UI thread without blocking the SSH connection lock.
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher?.CheckAccess() != true) dispatcher = null;
         _ssh.ConnectionChanged += (_, _) =>
         {
-            System.Threading.Interlocked.Increment(ref _generation);
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher != null && !dispatcher.CheckAccess()) dispatcher.Invoke(ResetClients);
+            var generation = System.Threading.Interlocked.Increment(ref _generation);
+            if (dispatcher != null && !dispatcher.CheckAccess())
+                dispatcher.InvokeAsync(() =>
+                {
+                    if (_generation == generation) ResetClients();
+                }, System.Windows.Threading.DispatcherPriority.Send);
             else ResetClients();
         };
     }
@@ -240,20 +246,7 @@ public partial class ClientsViewModel : ObservableObject
             };
         }).ToList();
 
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher != null && !dispatcher.CheckAccess())
-        {
-            dispatcher.Invoke(() =>
-            {
-                FilteredClients.Clear();
-                foreach (var item in filtered) FilteredClients.Add(item);
-            });
-        }
-        else
-        {
-            FilteredClients.Clear();
-            foreach (var item in filtered) FilteredClients.Add(item);
-        }
+        FilteredClients = new ObservableCollection<NetworkClient>(filtered);
     }
 
     [RelayCommand]
