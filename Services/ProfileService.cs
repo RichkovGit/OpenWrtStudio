@@ -30,7 +30,7 @@ public class ProfileService : IProfileService
 
     public ProfileService(string storagePath) => _storagePath = Path.GetFullPath(storagePath);
 
-    private static string GetStorageDirectory()
+    internal static string GetStorageDirectory()
     {
         var overrideDirectory = Environment.GetEnvironmentVariable("OPENWRT_STUDIO_DATA_DIR");
         return !string.IsNullOrWhiteSpace(overrideDirectory)

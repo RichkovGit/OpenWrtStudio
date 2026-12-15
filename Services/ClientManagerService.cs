@@ -21,7 +21,7 @@ public class ClientManagerService : IClientManagerService
 {
     private readonly ISshService _ssh;
     // Per-connection cache: devices remembered for one router must not leak into another.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedDeviceInfo> _deviceCache = new(StringComparer.OrdinalIgnoreCase);
+    private volatile System.Collections.Concurrent.ConcurrentDictionary<string, CachedDeviceInfo> _deviceCache = new(StringComparer.OrdinalIgnoreCase);
 
     private class CachedDeviceInfo
     {
@@ -36,7 +36,7 @@ public class ClientManagerService : IClientManagerService
         _ssh = ssh;
         _ssh.ConnectionChanged += (_, connected) =>
         {
-            if (!connected) _deviceCache.Clear();
+            _deviceCache = new(StringComparer.OrdinalIgnoreCase);
         };
     }
 
@@ -45,6 +45,7 @@ public class ClientManagerService : IClientManagerService
         var result = new List<NetworkClient>();
         if (!_ssh.IsConnected) return result;
 
+        var cache = _deviceCache;
         const string batchCmd = @"
 echo '===SECTION:WAN_INFO==='
 uci -q get network.wan.device || uci -q get network.wan.ifname || echo ''
@@ -84,7 +85,8 @@ echo '===SECTION:END==='
 ";
 
         var (code, output, _) = await _ssh.ExecuteCommandAsync(batchCmd, 15);
-        if (code != 0 && string.IsNullOrWhiteSpace(output)) return result;
+        if (code != 0 || !output.TrimEnd().EndsWith("===SECTION:END===", StringComparison.Ordinal))
+            throw new InvalidOperationException("Роутер не вернул полный список клиентов. Повторите опрос.");
 
         var sections = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var matches = Regex.Matches(output, @"===SECTION:(\w+)===?\r?\n([\s\S]*?)(?====SECTION:|$)");
@@ -257,10 +259,10 @@ echo '===SECTION:END==='
                     var isRealHost = !string.IsNullOrWhiteSpace(host) && host != "*" && !host.StartsWith("Устройство") && !host.StartsWith("Wi-Fi");
                     if (isRealHost)
                     {
-                        if (!_deviceCache.TryGetValue(mac, out var cInfo))
+                        if (!cache.TryGetValue(mac, out var cInfo))
                         {
                             cInfo = new CachedDeviceInfo();
-                            _deviceCache[mac] = cInfo;
+                            cache[mac] = cInfo;
                         }
                         cInfo.Hostname = host;
                         cInfo.Ip = ip;
@@ -298,10 +300,10 @@ echo '===SECTION:END==='
             {
                 if (!string.IsNullOrWhiteSpace(sh.Name))
                 {
-                    if (!_deviceCache.TryGetValue(sh.Mac, out var cInfo))
+                    if (!cache.TryGetValue(sh.Mac, out var cInfo))
                     {
                         cInfo = new CachedDeviceInfo();
-                        _deviceCache[sh.Mac] = cInfo;
+                        cache[sh.Mac] = cInfo;
                     }
                     cInfo.Hostname = sh.Name;
                     cInfo.Ip = sh.Ip;
@@ -348,16 +350,16 @@ echo '===SECTION:END==='
             var isGeneric = string.IsNullOrWhiteSpace(client.Hostname) || 
                             client.Hostname.StartsWith("Устройство") || 
                             client.Hostname.StartsWith("Wi-Fi");
-            if (isGeneric && _deviceCache.TryGetValue(client.MacAddress, out var cInfo) && !string.IsNullOrWhiteSpace(cInfo.Hostname))
+            if (isGeneric && cache.TryGetValue(client.MacAddress, out var cInfo) && !string.IsNullOrWhiteSpace(cInfo.Hostname))
             {
                 client.Hostname = cInfo.Hostname;
             }
             else if (!isGeneric && !string.IsNullOrWhiteSpace(client.Hostname))
             {
-                if (!_deviceCache.TryGetValue(client.MacAddress, out var cInfo2))
+                if (!cache.TryGetValue(client.MacAddress, out var cInfo2))
                 {
                     cInfo2 = new CachedDeviceInfo();
-                    _deviceCache[client.MacAddress] = cInfo2;
+                    cache[client.MacAddress] = cInfo2;
                 }
                 cInfo2.Hostname = client.Hostname;
                 if (!string.IsNullOrWhiteSpace(client.IpAddress) && client.IpAddress != "N/A") cInfo2.Ip = client.IpAddress;
@@ -366,7 +368,7 @@ echo '===SECTION:END==='
         }
 
         // 9. Add any previously known devices that went offline so they appear in Offline count
-        foreach (var (cachedMac, cachedInfo) in _deviceCache)
+        foreach (var (cachedMac, cachedInfo) in cache)
         {
             if (!clientMap.ContainsKey(cachedMac) && !wanIps.Contains(cachedInfo.Ip))
             {

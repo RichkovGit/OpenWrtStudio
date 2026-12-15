@@ -11,7 +11,7 @@ namespace OpenWrtStudio.Tests;
 internal sealed class ScriptedSsh : ISshService
 {
     public bool IsConnected { get; set; } = true;
-    public ConnectionProfile? CurrentProfile => null;
+    public ConnectionProfile? CurrentProfile { get; set; }
     public event EventHandler<bool>? ConnectionChanged;
     public void SetConnected(bool connected)
     {

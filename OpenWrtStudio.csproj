@@ -12,9 +12,9 @@
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <Version>2.5.22</Version>
-    <AssemblyVersion>2.5.22.0</AssemblyVersion>
-    <FileVersion>2.5.22.0</FileVersion>
+    <Version>2.5.23</Version>
+    <AssemblyVersion>2.5.23.0</AssemblyVersion>
+    <FileVersion>2.5.23.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

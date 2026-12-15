@@ -9,6 +9,8 @@
   <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
   <Compile Include="../Models/ForkopModels.cs" Link="ForkopModels.cs" />
   <Compile Include="../Models/ConnectionProfile.cs" Link="ConnectionProfile.cs" />
+  <Compile Include="../Models/NetworkClient.cs" Link="NetworkClient.cs" />
+  <Compile Include="../Services/DeviceHistory.cs" Link="DeviceHistory.cs" />
   <Compile Include="../Services/ForkopService.cs" Link="ForkopService.cs" />
   <Compile Include="../Services/ForkopNodeParser.cs" Link="ForkopNodeParser.cs" />
   <Compile Include="../Services/SshService.cs" Link="SshService.cs" />

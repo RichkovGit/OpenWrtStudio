@@ -14,6 +14,23 @@ public partial class ClientsViewModel : ObservableObject
 {
     private readonly IClientManagerService _clientManager;
     private readonly ISshService _ssh;
+    private readonly DeviceHistoryStore _store;
+    private DeviceSighting[]? _history;
+    private string? _loadedKey;
+    private int _generation;
+
+    [ObservableProperty] private bool _historyEnabled;
+    [ObservableProperty] private bool _showHistory;
+    [ObservableProperty] private bool _onlyNew;
+    [ObservableProperty] private bool _historyReadFailed;
+    [ObservableProperty] private string _historyError = "";
+    [ObservableProperty] private int _newCount;
+    [ObservableProperty] private DeviceSighting[] _visibleHistory = [];
+
+    public bool CanStartHistory => _loadedKey != null && !HistoryReadFailed && OnlineCount > 0;
+
+    private string? CurrentKey => _ssh.IsConnected && _ssh.CurrentProfile is { } profile
+        ? DeviceHistory.RouterKey(profile) : null;
 
     [ObservableProperty] private ObservableCollection<NetworkClient> _clients = new();
     [ObservableProperty] private ObservableCollection<NetworkClient> _filteredClients = new();
@@ -39,70 +56,174 @@ public partial class ClientsViewModel : ObservableObject
     [ObservableProperty] private string _dialogStaticIp = string.Empty;
 
     public ClientsViewModel(IClientManagerService clientManager, ISshService ssh)
+        : this(clientManager, ssh, new DeviceHistoryStore()) { }
+
+    internal ClientsViewModel(IClientManagerService clientManager, ISshService ssh, DeviceHistoryStore store)
     {
+        _store = store;
         _clientManager = clientManager;
         _ssh = ssh;
+        _ssh.ConnectionChanged += (_, _) =>
+        {
+            System.Threading.Interlocked.Increment(ref _generation);
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess()) dispatcher.Invoke(ResetClients);
+            else ResetClients();
+        };
     }
 
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
     partial void OnSelectedFilterChanged(string value) => ApplyFilter();
 
+    partial void OnOnlyNewChanged(bool value) => ApplyFilter();
+
+    private void ResetClients()
+    {
+        _loadedKey = null;
+        _history = null;
+        HistoryError = "";
+        HistoryReadFailed = IsLoading = false;
+        ShowHistory = OnlyNew = false;
+        SearchQuery = "";
+        SelectedFilter = "Все";
+        CloseStaticDialog();
+        Clients.Clear();
+        TotalCount = OnlineCount = Wifi5Count = Wifi24Count = LanCount = OfflineCount = BlockedCount = 0;
+        UpdateHistoryView();
+        StatusMessage = "Готов к опросу";
+    }
+
     [RelayCommand]
     public async Task LoadClientsAsync()
     {
         if (IsLoading) return;
+        var generation = _generation;
+        var key = CurrentKey;
         IsLoading = true;
         StatusMessage = "Опрос роутера и беспроводных станций...";
-
         try
         {
             var list = await _clientManager.GetClientsAsync();
-            var dispatcher = Application.Current?.Dispatcher;
-            Action updateAction = () =>
+            if (generation != _generation || key != CurrentKey) return;
+            Clients = new ObservableCollection<NetworkClient>(list);
+            TotalCount = Clients.Count;
+            OnlineCount = Clients.Count(x => x.IsOnline);
+            Wifi5Count = Clients.Count(x => x.IsOnline && x.Band == "5 GHz");
+            Wifi24Count = Clients.Count(x => x.IsOnline && x.Band == "2.4 GHz");
+            LanCount = Clients.Count(x => x.IsOnline && x.Band == "LAN");
+            OfflineCount = Clients.Count(x => !x.IsOnline);
+            BlockedCount = Clients.Count(x => x.IsBlocked);
+            _loadedKey = key;
+            HistoryError = "";
+            HistoryReadFailed = false;
+            try
             {
-                Clients.Clear();
-                foreach (var c in list) Clients.Add(c);
-                TotalCount = Clients.Count;
-                OnlineCount = Clients.Count(x => x.IsOnline);
-                Wifi5Count = Clients.Count(x => x.IsOnline && x.Band == "5 GHz");
-                Wifi24Count = Clients.Count(x => x.IsOnline && x.Band == "2.4 GHz");
-                LanCount = Clients.Count(x => x.IsOnline && x.Band == "LAN");
-                OfflineCount = Clients.Count(x => !x.IsOnline);
-                BlockedCount = Clients.Count(x => x.IsBlocked);
-                ApplyFilter();
-            };
-
-            if (dispatcher != null && !dispatcher.CheckAccess())
-            {
-                dispatcher.Invoke(updateAction);
+                _history = key == null ? null : _store.Read(key);
             }
-            else
+            catch (Exception)
             {
-                updateAction();
+                _history = null;
+                HistoryReadFailed = true;
+                HistoryError = "Не удалось открыть историю. Сохранённые данные не изменены.";
             }
-
-            StatusMessage = $"Обновлено: {DateTime.Now:HH:mm:ss} • В сети: {OnlineCount} из {TotalCount} (5 GHz: {Wifi5Count}, 2.4 GHz: {Wifi24Count}, LAN: {LanCount}, Офлайн: {OfflineCount})";
+            if (_history != null && OnlineCount > 0)
+                SaveHistory(DeviceHistory.Observe(_history, Clients, DateTimeOffset.UtcNow));
+            else UpdateHistoryView();
+            StatusMessage = $"Обновлено: {DateTime.Now:HH:mm:ss} • В сети: {OnlineCount} из {TotalCount}";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Ошибка загрузки: {ex.Message}";
+            if (generation == _generation) StatusMessage = $"Ошибка загрузки: {ex.Message}";
         }
         finally
         {
-            IsLoading = false;
+            if (generation == _generation) IsLoading = false;
+        }
+    }
+
+    private void UpdateHistoryView()
+    {
+        OnPropertyChanged(nameof(CanStartHistory));
+        HistoryEnabled = _history != null;
+        if (!HistoryEnabled) ShowHistory = OnlyNew = false;
+        var pending = (_history ?? []).Where(d => d.IsNew).Select(d => d.Mac).ToHashSet();
+        NewCount = pending.Count;
+        foreach (var client in Clients)
+            client.IsNewDevice = DeviceHistory.NormalizeMac(client.MacAddress) is { } mac && pending.Contains(mac);
+        ApplyFilter();
+    }
+
+    private void SaveHistory(DeviceSighting[] records)
+    {
+        if (_loadedKey == null || _loadedKey != CurrentKey || HistoryReadFailed) return;
+        try
+        {
+            _store.Save(_loadedKey, records);
+            _history = records;
+            HistoryError = "";
+        }
+        catch (Exception)
+        {
+            HistoryError = "Не удалось сохранить историю на компьютере.";
+        }
+        UpdateHistoryView();
+    }
+
+    [RelayCommand]
+    private void StartHistory()
+    {
+        if (HistoryEnabled || HistoryReadFailed || _loadedKey == null || _loadedKey != CurrentKey) return;
+        var records = DeviceHistory.Observe(null, Clients, DateTimeOffset.UtcNow);
+        if (records.Length == 0)
+        {
+            HistoryError = "Для начала обновите список, когда в сети есть устройства.";
+            return;
+        }
+        SaveHistory(records);
+        ShowHistory = HistoryEnabled;
+    }
+
+    [RelayCommand]
+    private void ToggleReview(DeviceSighting? device)
+    {
+        if (device == null || _history == null || !_history.Contains(device)) return;
+        SaveHistory(_history.Select(d => d.Mac == device.Mac ? d with { IsNew = !d.IsNew } : d).ToArray());
+    }
+
+    [RelayCommand]
+    private void ClearHistory()
+    {
+        var key = _loadedKey;
+        if (key == null || key != CurrentKey) return;
+        if (MessageBox.Show("Удалить историю устройств этого профиля и отключить её запись?",
+            "История устройств", MessageBoxButton.YesNo, MessageBoxImage.Question,
+            MessageBoxResult.No) != MessageBoxResult.Yes || key != CurrentKey || key != _loadedKey) return;
+        try
+        {
+            _store.Delete(key);
+            _history = null;
+            HistoryError = "";
+            HistoryReadFailed = false;
+            UpdateHistoryView();
+        }
+        catch (Exception)
+        {
+            HistoryError = "Не удалось удалить историю устройств.";
         }
     }
 
     private void ApplyFilter()
     {
-        var q = SearchQuery?.Trim().ToLowerInvariant() ?? "";
+        var q = SearchQuery?.Trim() ?? "";
+        VisibleHistory = (_history ?? []).Where(d => (!OnlyNew || d.IsNew) && d.Matches(q))
+            .OrderByDescending(d => d.IsNew).ThenByDescending(d => d.LastSeen).ToArray();
         var filtered = Clients.Where(c =>
         {
             // Search filter
             var matchesSearch = string.IsNullOrWhiteSpace(q) ||
-                (c.DisplayName?.ToLowerInvariant().Contains(q) ?? false) ||
-                (c.IpAddress?.ToLowerInvariant().Contains(q) ?? false) ||
-                (c.MacAddress?.ToLowerInvariant().Contains(q) ?? false);
+                (c.DisplayName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (c.IpAddress?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (c.MacAddress?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
 
             if (!matchesSearch) return false;
 
